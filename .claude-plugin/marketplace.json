@@ -1,0 +1,19 @@
+{
+  "name": "presscart",
+  "owner": {
+    "name": "Presscart",
+    "url": "https://presscart.com"
+  },
+  "metadata": {
+    "description": "Free, open-source AEO / GEO audit skills and tools by Presscart",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "presscart-aeo",
+      "source": "./",
+      "description": "Free local AEO / GEO audit: AI crawler readiness, llms.txt & schema checks, multi-engine answer scoring, Peec/Profound CSV prompt importer, and optional zero-cost Presscart MCP handoff.",
+      "version": "1.0.0"
+    }
+  ]
+}
