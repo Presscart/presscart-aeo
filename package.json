@@ -1,0 +1,20 @@
+{
+  "name": "presscart-aeo",
+  "version": "1.1.0",
+  "description": "Open-source AEO/GEO audit skills and agent-native CLI for Presscart Agent Readiness checks, MCP setup, and verified skills discovery.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "presscart": "./bin/presscart.mjs"
+  },
+  "scripts": {
+    "test": "node --test bin/presscart.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Presscart/presscart-aeo"
+  }
+}
