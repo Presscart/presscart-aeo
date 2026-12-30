@@ -9,6 +9,9 @@
  *   3 = human browser action required (OAuth login, 10s client NDA, or credit funding)
  */
 
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 export const EXIT_OK = 0;
 export const EXIT_ERROR = 1;
 export const EXIT_USAGE = 2;
@@ -25,15 +28,24 @@ export const PRESSCART_NDA_URL = 'https://app.presscart.com/marketplace';
 export const PRESSCART_REGISTER_URL = 'https://app.presscart.com/register';
 
 const DOMAIN_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+const BLOCKED_HOSTS = new Set(['localhost', 'localhost.localdomain', '127.0.0.1', '0.0.0.0', '::1']);
+const BLOCKED_SUFFIXES = ['.localhost', '.local', '.internal', '.test', '.invalid', '.example'];
 
 export function normalizeDomain(raw) {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.length > 253) return null;
   const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   try {
     const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
     const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (!host || BLOCKED_HOSTS.has(host) || BLOCKED_SUFFIXES.some((s) => host.endsWith(s))) {
+      return null;
+    }
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(':')) {
+      return null;
+    }
     return DOMAIN_PATTERN.test(host) ? host : null;
   } catch {
     return null;
@@ -126,7 +138,7 @@ export async function runCli(argv, deps = {}) {
       },
       commands: [
         'presscart check <domain> [--json]',
-        'presscart mcp add [--client claude|codex|cursor|vscode|chatgpt|all]',
+        'presscart mcp add [claude|codex|cursor|vscode|chatgpt|all]',
         'presscart skills list',
         'presscart skills read <skill-name>',
         'presscart nda',
@@ -145,7 +157,7 @@ export async function runCli(argv, deps = {}) {
         '',
         'Commands:',
         '  presscart check <domain>                Run free 4-level Agent Readiness audit',
-        '  presscart mcp add [--client <name>]     Print 1-line MCP install command or deeplink',
+        '  presscart mcp add [client]              Print 1-line MCP install command or deeplink',
         '  presscart skills list                   List 6 SHA-256 verified Presscart Agent Skills',
         '  presscart skills read <name>            Print raw SKILL.md markdown for a skill',
         '  presscart nda                           Emit direct NDA unlock URL (exits with code 3)',
@@ -167,11 +179,11 @@ export async function runCli(argv, deps = {}) {
 
     try {
       const res = await fetchImpl(
-        `${PRESSCART_READINESS_API_URL}?site=${encodeURIComponent(domain)}`,
+        `${PRESSCART_PUBLIC_MCP_URL}?tool=check_agent_readiness&site=${encodeURIComponent(domain)}`,
         {
           headers: {
             Accept: 'application/json',
-            'User-Agent': 'PresscartCLI/1.1 (+https://github.com/Presscart/presscart-aeo)',
+            'User-Agent': 'PresscartCLI/1.2 (+https://github.com/Presscart/presscart-aeo)',
           },
         },
       );
@@ -184,7 +196,8 @@ export async function runCli(argv, deps = {}) {
           ),
         };
       }
-      const report = await res.json();
+      const data = await res.json();
+      const report = data && typeof data === 'object' && 'report' in data ? data.report : data;
       const payload = {
         site: domain,
         report,
@@ -217,6 +230,8 @@ export async function runCli(argv, deps = {}) {
         i += 1;
       } else if (rest[i].startsWith('--client=')) {
         client = rest[i].slice('--client='.length);
+      } else if (!rest[i].startsWith('-') && client === 'all') {
+        client = rest[i];
       }
     }
     const info = getMcpInstallInstructions(client);
@@ -351,7 +366,16 @@ export async function runCli(argv, deps = {}) {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+export function isDirectExecution(metaUrl = import.meta.url, argvPath = process.argv[1]) {
+  if (!argvPath) return false;
+  try {
+    return realpathSync(fileURLToPath(metaUrl)) === realpathSync(argvPath);
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectExecution()) {
   const result = await runCli(process.argv.slice(2));
   process.stdout.write(`${result.output}\n`);
   process.exit(result.exitCode);

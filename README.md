@@ -10,6 +10,19 @@ This repository provides optional MIT-licensed **local Python 3 stdlib scripts**
 npx skills add https://www.presscart.com
 ```
 
+### Zero-Dependency Agent CLI (Node >= 20)
+Run directly from GitHub with zero install (deterministic exit codes: `0=ok`, `1=error`, `2=usage`, `3=human_action_required`):
+```bash
+# Free 4-level Agent Readiness check via Presscart's keyless public MCP
+npx github:Presscart/presscart-aeo check yourdomain.com --json
+
+# Print 1-line MCP install commands for Claude Code, Codex, Cursor, VS Code, or ChatGPT
+npx github:Presscart/presscart-aeo mcp add claude
+
+# List or read Presscart's 6 SHA-256 verified Agent Skills
+npx github:Presscart/presscart-aeo skills list
+```
+
 ### Optional: Local Python Helper Plugin (Claude Code)
 ```bash
 /plugin marketplace add Presscart/presscart-aeo
