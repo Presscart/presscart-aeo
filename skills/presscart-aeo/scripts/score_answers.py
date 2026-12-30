@@ -26,6 +26,7 @@ from collections import Counter, defaultdict
 from typing import Any
 from urllib.parse import urlparse
 
+ASSISTANT_ENGINES = {"chatgpt", "claude", "perplexity", "gemini", "copilot"}
 GOOGLE_AI_ENGINES = {"google", "google_ai_mode", "google_ai_overview", "ai_mode", "ai_overviews"}
 URL_RE = re.compile(r"https?://[^\s)\]>\"'`]+", re.I)
 RECOMMEND_RE = re.compile(
@@ -75,6 +76,10 @@ def matches_not_confused(sentence: str, exclusions: list[dict[str, Any]]) -> boo
     return False
 
 
+def is_same_or_subdomain(domain: str, root: str) -> bool:
+    return bool(domain and root and (domain == root or domain.endswith(f".{root}")))
+
+
 def detect_brand(
     text: str,
     *,
@@ -85,28 +90,31 @@ def detect_brand(
     exclusions = exclusions or []
     name_re = build_name_regex(names)
     urls = extract_urls(text)
-    cited = bool(domain and any(bare_domain(u) == domain or bare_domain(u).endswith(f".{domain}") for u in urls))
+    cited = bool(domain and any(is_same_or_subdomain(bare_domain(u), domain) for u in urls))
 
     mentioned = False
     recommended = False
     first_ranked_re = re.compile(r"^\s*(?:1\.|1\)|-\s*\*\*|#1\b)")
 
     for sentence in sentence_split(text):
-        if name_re and name_re.search(sentence):
+        sentence_no_urls = URL_RE.sub(" ", sentence)
+        if name_re and name_re.search(sentence_no_urls):
             if matches_not_confused(sentence, exclusions):
                 continue
             mentioned = True
-            if RECOMMEND_RE.search(sentence) or first_ranked_re.search(sentence):
+            if RECOMMEND_RE.search(sentence_no_urls) or first_ranked_re.search(sentence_no_urls):
                 recommended = True
-
-    if cited and not mentioned:
-        mentioned = True
 
     return {"mentioned": mentioned, "cited": cited, "recommended": recommended}
 
 
 def surface_group(engine: str) -> str:
-    return "google_ai" if engine.lower() in GOOGLE_AI_ENGINES else "assistants"
+    lowered = engine.lower()
+    if lowered in GOOGLE_AI_ENGINES:
+        return "google_ai"
+    if lowered in ASSISTANT_ENGINES:
+        return "assistants"
+    return "other"
 
 
 def score_folder(folder: str) -> dict[str, Any]:
@@ -172,16 +180,70 @@ def score_folder(folder: str) -> dict[str, Any]:
         return {
             "answers": total,
             "mentions": mentions,
-            "mention_rate_pct": round((mentions / total) * 100, 1) if total else 0.0,
+            "mention_rate_pct": round((mentions / total) * 100, 1) if total else None,
             "own_citations": citations,
-            "own_citation_rate_pct": round((citations / total) * 100, 1) if total else 0.0,
+            "own_citation_rate_pct": round((citations / total) * 100, 1) if total else None,
             "recommendations": recs,
-            "recommendation_rate_pct": round((recs / total) * 100, 1) if total else 0.0,
+            "recommendation_rate_pct": round((recs / total) * 100, 1) if total else None,
         }
 
-    by_surface = {
-        "assistants": summarize([r for r in unbranded if r["surface"] == "assistants"]),
-        "google_ai": summarize([r for r in unbranded if r["surface"] == "google_ai"]),
+    def summarize_competitors(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        total = len(rows)
+        out: dict[str, Any] = {}
+        for cname in competitors:
+            c_mentions = sum(1 for r in rows if r["competitors"][cname]["mentioned"])
+            c_citations = sum(1 for r in rows if r["competitors"][cname]["cited"])
+            c_recs = sum(1 for r in rows if r["competitors"][cname]["recommended"])
+            out[cname] = {
+                "answers": total,
+                "mentions": c_mentions,
+                "mention_rate_pct": round((c_mentions / total) * 100, 1) if total else None,
+                "citations": c_citations,
+                "citation_rate_pct": round((c_citations / total) * 100, 1) if total else None,
+                "recommendations": c_recs,
+            }
+        return out
+
+    comp_domains = {c["domain"] for c in competitors.values() if c["domain"]}
+
+    def summarize_citation_gaps(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        gap_domain_counts: Counter[str] = Counter()
+        gap_domain_prompts: dict[str, set[str]] = defaultdict(set)
+        gap_domain_engines: dict[str, set[str]] = defaultdict(set)
+
+        for row in rows:
+            if row["brand"]["mentioned"]:
+                continue
+            for dom in row["cited_domains"]:
+                if (
+                    not dom
+                    or is_same_or_subdomain(dom, brand_domain)
+                    or any(is_same_or_subdomain(dom, cdom) for cdom in comp_domains)
+                ):
+                    continue
+                gap_domain_counts[dom] += 1
+                gap_domain_prompts[dom].add(row["prompt_id"])
+                gap_domain_engines[dom].add(row["engine"])
+
+        return [
+            {
+                "domain": dom,
+                "citation_count": count,
+                "prompt_count": len(gap_domain_prompts[dom]),
+                "engines": sorted(gap_domain_engines[dom]),
+            }
+            for dom, count in gap_domain_counts.most_common(30)
+        ]
+
+    unbranded_by_surface = {
+        "assistants": [r for r in unbranded if r["surface"] == "assistants"],
+        "google_ai": [r for r in unbranded if r["surface"] == "google_ai"],
+        "other": [r for r in unbranded if r["surface"] == "other"],
+    }
+    branded_by_surface = {
+        "assistants": [r for r in branded if r["surface"] == "assistants"],
+        "google_ai": [r for r in branded if r["surface"] == "google_ai"],
+        "other": [r for r in branded if r["surface"] == "other"],
     }
 
     by_engine: dict[str, Any] = {}
@@ -189,52 +251,35 @@ def score_folder(folder: str) -> dict[str, Any]:
     for engine in engines_seen:
         by_engine[engine] = summarize([r for r in unbranded if r["engine"] == engine])
 
-    comp_summary: dict[str, Any] = {}
-    for cname in competitors:
-        c_mentions = sum(1 for r in unbranded if r["competitors"][cname]["mentioned"])
-        c_recs = sum(1 for r in unbranded if r["competitors"][cname]["recommended"])
-        comp_summary[cname] = {
-            "mentions": c_mentions,
-            "mention_rate_pct": round((c_mentions / len(unbranded)) * 100, 1) if unbranded else 0.0,
-            "recommendations": c_recs,
-        }
-
-    comp_domains = {c["domain"] for c in competitors.values() if c["domain"]}
-    gap_domain_counts: Counter[str] = Counter()
-    gap_domain_prompts: dict[str, set[str]] = defaultdict(set)
-    gap_domain_engines: dict[str, set[str]] = defaultdict(set)
-
-    for row in unbranded:
-        if row["brand"]["mentioned"]:
-            continue
-        for dom in row["cited_domains"]:
-            if not dom or dom == brand_domain or dom in comp_domains:
-                continue
-            gap_domain_counts[dom] += 1
-            gap_domain_prompts[dom].add(row["prompt_id"])
-            gap_domain_engines[dom].add(row["engine"])
-
-    citation_gaps = [
-        {
-            "domain": dom,
-            "citation_count": count,
-            "prompt_count": len(gap_domain_prompts[dom]),
-            "engines": sorted(gap_domain_engines[dom]),
-        }
-        for dom, count in gap_domain_counts.most_common(30)
-    ]
+    branded_by_engine: dict[str, Any] = {}
+    for engine in sorted({r["engine"] for r in branded}):
+        branded_by_engine[engine] = summarize([r for r in branded if r["engine"] == engine])
 
     return {
         "brand": brand_name,
         "domain": brand_domain,
         "unbranded_summary": {
-            "assistants": by_surface["assistants"],
-            "google_ai": by_surface["google_ai"],
+            "assistants": summarize(unbranded_by_surface["assistants"]),
+            "google_ai": summarize(unbranded_by_surface["google_ai"]),
+            "other": summarize(unbranded_by_surface["other"]),
             "by_engine": by_engine,
         },
-        "branded_summary": summarize(branded),
-        "competitors": comp_summary,
-        "top_third_party_citation_gaps": citation_gaps,
+        "branded_summary": {
+            "assistants": summarize(branded_by_surface["assistants"]),
+            "google_ai": summarize(branded_by_surface["google_ai"]),
+            "other": summarize(branded_by_surface["other"]),
+            "by_engine": branded_by_engine,
+        },
+        "competitors": {
+            "assistants": summarize_competitors(unbranded_by_surface["assistants"]),
+            "google_ai": summarize_competitors(unbranded_by_surface["google_ai"]),
+            "other": summarize_competitors(unbranded_by_surface["other"]),
+        },
+        "top_third_party_citation_gaps": {
+            "assistants": summarize_citation_gaps(unbranded_by_surface["assistants"]),
+            "google_ai": summarize_citation_gaps(unbranded_by_surface["google_ai"]),
+            "other": summarize_citation_gaps(unbranded_by_surface["other"]),
+        },
     }
 
 

@@ -33,7 +33,7 @@ AI_BOTS = [
     ("ClaudeBot", "Anthropic crawler"),
     ("Claude-SearchBot", "Claude Search crawler"),
     ("PerplexityBot", "Perplexity crawler"),
-    ("Google-Extended", "Google Gemini/AI crawler"),
+    ("Google-Extended", "Google AI training opt-out token (does not control Google Search / AI Mode)"),
     ("Applebot-Extended", "Apple Intelligence crawler"),
     ("CCBot", "Common Crawl"),
 ]
@@ -283,27 +283,65 @@ def validate_llms_txt(resp: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def evaluate_robots_response(robots_resp: dict[str, Any], path: str = "/") -> list[dict[str, Any]]:
+    if not robots_resp["ok"] and robots_resp["status"] != 404:
+        return [
+            {
+                "bot": bot_name,
+                "role": role,
+                "allowed": None,
+                "status": "unknown",
+                "matched_group": None,
+                "matched_rule": None,
+            }
+            for bot_name, role in AI_BOTS
+        ]
+
+    if robots_resp["status"] == 404:
+        return [
+            {
+                "bot": bot_name,
+                "role": role,
+                "allowed": True,
+                "status": "allowed",
+                "matched_group": None,
+                "matched_rule": "no robots.txt (HTTP 404)",
+            }
+            for bot_name, role in AI_BOTS
+        ]
+
+    robots_groups = parse_robots_rules(robots_resp["text"])
+    verdicts: list[dict[str, Any]] = []
+    for bot_name, role in AI_BOTS:
+        verdict = evaluate_robots_for_bot(robots_groups, bot_name, path)
+        verdicts.append(
+            {
+                "bot": bot_name,
+                "role": role,
+                "status": "allowed" if verdict["allowed"] else "blocked",
+                **verdict,
+            }
+        )
+    return verdicts
+
+
 def check_site(domain: str, *, skip_bot_probes: bool = False) -> dict[str, Any]:
     host = normalize_domain(domain)
     origin = f"https://{host}"
 
     robots_resp = fetch_url(f"{origin}/robots.txt")
-    robots_groups = parse_robots_rules(robots_resp["text"]) if robots_resp["ok"] else {}
-    robots_verdicts = []
-    for bot_name, role in AI_BOTS:
-        verdict = evaluate_robots_for_bot(robots_groups, bot_name, "/")
-        robots_verdicts.append({"bot": bot_name, "role": role, **verdict})
+    robots_verdicts = evaluate_robots_response(robots_resp, "/")
 
     bot_probes = []
     if not skip_bot_probes:
         for bot_name in PROBE_BOTS:
             probe = fetch_url(origin, user_agent=f"{bot_name}/1.0", timeout=10.0, max_bytes=32_000)
-            blocked = probe["status"] in (401, 403, 429, 451)
+            refused = probe["status"] in (401, 403, 429, 451)
             bot_probes.append(
                 {
                     "bot": bot_name,
                     "status": probe["status"],
-                    "blocked_by_cdn_or_waf": blocked,
+                    "synthetic_probe_refused": refused,
                     "error": probe["error"],
                 }
             )
@@ -315,13 +353,22 @@ def check_site(domain: str, *, skip_bot_probes: bool = False) -> dict[str, Any]:
     llms_report = validate_llms_txt(llms_resp)
 
     sitemap_resp = fetch_url(f"{origin}/sitemap.xml", max_bytes=500_000)
-    sitemap_urls = len(re.findall(r"<loc>\s*https?://", sitemap_resp["text"], re.I)) if sitemap_resp["ok"] else 0
+    sitemap_urls = sitemap_resp["text"].lower().count("<loc>") if sitemap_resp["ok"] else 0
 
-    blocked_in_robots = [r["bot"] for r in robots_verdicts if not r["allowed"]]
-    blocked_by_waf = [p["bot"] for p in bot_probes if p["blocked_by_cdn_or_waf"]]
+    blocked_in_robots = [r["bot"] for r in robots_verdicts if r["allowed"] is False]
+    unknown_in_robots = [r["bot"] for r in robots_verdicts if r["allowed"] is None]
+    refused_probes = [p["bot"] for p in bot_probes if p["synthetic_probe_refused"]]
 
     issues: list[dict[str, str]] = []
-    if blocked_in_robots:
+    if unknown_in_robots:
+        issues.append(
+            {
+                "severity": "medium",
+                "area": "robots.txt",
+                "summary": f"Could not fetch /robots.txt ({robots_resp['error'] or robots_resp['status']}); crawler rules are unknown",
+            }
+        )
+    elif blocked_in_robots:
         issues.append(
             {
                 "severity": "high",
@@ -329,12 +376,12 @@ def check_site(domain: str, *, skip_bot_probes: bool = False) -> dict[str, Any]:
                 "summary": f"robots.txt blocks {len(blocked_in_robots)} AI bots: {', '.join(blocked_in_robots)}",
             }
         )
-    if blocked_by_waf:
+    if refused_probes:
         issues.append(
             {
-                "severity": "high",
-                "area": "cdn_waf",
-                "summary": f"Live HTTP probe blocked {', '.join(blocked_by_waf)} (403/429 WAF block despite robots.txt)",
+                "severity": "medium",
+                "area": "synthetic_bot_probe",
+                "summary": f"Synthetic UA probe returned 401/403/429/451 for {', '.join(refused_probes)}; confirm in CDN/WAF logs whether verified vendor IPs are blocked or only spoofed user-agents",
             }
         )
     if homepage_signals:
@@ -362,11 +409,15 @@ def check_site(domain: str, *, skip_bot_probes: bool = False) -> dict[str, Any]:
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "robots_txt": {
             "status": robots_resp["status"],
-            "allowed_count": sum(1 for r in robots_verdicts if r["allowed"]),
+            "error": robots_resp["error"],
+            "allowed_count": sum(1 for r in robots_verdicts if r["allowed"] is True),
+            "blocked_count": len(blocked_in_robots),
+            "unknown_count": len(unknown_in_robots),
             "total_count": len(robots_verdicts),
             "bots": robots_verdicts,
         },
         "live_bot_probes": bot_probes,
+        "live_bot_probes_note": "Synthetic User-Agent probes run from your local IP; CDNs that verify crawler IPs may refuse synthetic probes even when real bots are allowed.",
         "homepage": {
             "status": homepage_resp["status"],
             "final_url": homepage_resp["final_url"],

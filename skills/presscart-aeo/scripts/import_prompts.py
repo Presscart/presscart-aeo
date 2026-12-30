@@ -67,6 +67,7 @@ def import_csv(csv_path: str, *, brand_names: list[str] | None = None, max_promp
             topic = " ".join((raw_row.get(topic_col) or "").split()) if topic_col else ""
             rows.append(
                 {
+                    "prompt": text,
                     "prompt_text": text,
                     "prompt_type": classify_prompt(text, brand_names),
                     "topic": (topic or "General")[:80],
@@ -95,6 +96,18 @@ def render_prompts_markdown(prompts: list[dict[str, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def build_import_payload(prompts: list[dict[str, str]], brand_meta: dict[str, Any] | None = None) -> dict[str, Any]:
+    meta = brand_meta or {}
+    starter_panel_5 = [{"prompt": item["prompt"]} for item in prompts if item["prompt_type"] == "unbranded"][:5]
+    return {
+        "brand_name": meta.get("brand"),
+        "domain": meta.get("domain"),
+        "competitors": list((meta.get("competitors") or {}).keys()),
+        "starter_panel_5": starter_panel_5,
+        "prompts": prompts,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Import Peec, Profound, Hall, Otterly, or generic CSV prompts.")
     ap.add_argument("csv_path", help="Path to exported CSV file")
@@ -120,12 +133,7 @@ def main() -> int:
         fh.write(render_prompts_markdown(prompts))
 
     json_path = os.path.join(args.out_dir, "presscart-import.json")
-    payload = {
-        "brand_name": brand_meta.get("brand"),
-        "domain": brand_meta.get("domain"),
-        "competitors": list((brand_meta.get("competitors") or {}).keys()),
-        "prompts": prompts,
-    }
+    payload = build_import_payload(prompts, brand_meta)
     with open(json_path, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2)
         fh.write("\n")
