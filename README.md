@@ -1,12 +1,16 @@
-# Presscart AEO (Free, Open-Source AEO / GEO Audit Skill)
+# Presscart AEO (Local Python Audit & CSV Import Scripts)
 
-Audit how ChatGPT, Google AI Mode, Perplexity, Gemini, and Claude see your brand, check AI crawler access, import existing prompt lists from Peec.ai / Profound / Hall / Otterly, and find the exact third-party publications AI cites instead of you.
+> **Looking for Presscart's canonical Agent Skills?** Install all 6 SHA-256 verified skills directly from our website via RFC v0.2.0 (`npx skills add https://www.presscart.com`) or browse them at [presscart.com/skills](https://www.presscart.com/skills).
 
-**100% free and MIT licensed.** Runs locally in Claude Code, Codex, Cursor, or OpenClaw using Python 3 stdlib only (zero API keys, zero pip installs).
+This repository provides optional MIT-licensed **local Python 3 stdlib scripts** for teams who want to run offline crawler audits, import prompt CSVs from Peec.ai / Profound / Hall / Otterly, or score AI answers locally with zero API keys and zero pip installs.
 
-## Install in 10 Seconds
+## Canonical Install (Recommended)
 
-### Claude Code
+```bash
+npx skills add https://www.presscart.com
+```
+
+### Optional: Local Python Helper Plugin (Claude Code)
 ```bash
 /plugin marketplace add Presscart/presscart-aeo
 /plugin install presscart-aeo@presscart
@@ -14,7 +18,7 @@ Audit how ChatGPT, Google AI Mode, Perplexity, Gemini, and Claude see your brand
 Then ask: `run an AEO audit for yourdomain.com`
 
 ### Codex / Cursor / OpenClaw / Any Agent
-Clone this repo and point your agent at [`skills/presscart-aeo/SKILL.md`](skills/presscart-aeo/SKILL.md).
+Use `npx skills add https://www.presscart.com` for Presscart's 6 canonical skills, or clone this repo if you need the local Python scripts under [`skills/presscart-aeo/scripts/`](skills/presscart-aeo/scripts/).
 
 ## What It Checks Locally ($0, Zero Keys)
 
@@ -48,9 +52,10 @@ Everything above works completely standalone. If you want automated daily tracki
 claude mcp add --transport http presscart https://mcp.presscart.com/mcp
 ```
 
+- Canonical Agent Skills hub (RFC v0.2.0, SHA-256 verified): [presscart.com/skills](https://www.presscart.com/skills)
+- Free Agent Readiness Checker: [presscart.com/tools/agent-readiness](https://www.presscart.com/tools/agent-readiness)
 - Free daily AI Visibility dashboard: [app.presscart.com](https://app.presscart.com)
-- Public unauthenticated Docs MCP: `https://docs.presscart.com/api/mcp`
-- `llms.txt`: `https://docs.presscart.com/llms.txt`
+- Docs & `llms.txt`: [presscart.com/llms.txt](https://www.presscart.com/llms.txt) and [docs.presscart.com/llms.txt](https://docs.presscart.com/llms.txt)
 
 ## License
 
