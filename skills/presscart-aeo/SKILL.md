@@ -94,7 +94,7 @@ Review the output in `aeo/results.json`:
 
 Third-party earned and editorial sources account for **84%+ of AI citations** (see `references/presscart-data.md`). For the top 10 to 15 cited third-party domains in `aeo/results.json`:
 1. Classify each source: **Editorial / Trade Publication**, **Comparison / Review Directory (G2, Capterra, etc.)**, **Community (Reddit, YouTube, GitHub)**, or **Competitor Owned**.
-2. If the Presscart MCP server is connected, check which cited editorial domains are directly bookable in Presscart's 1,700+ publisher catalog (`search_outlets` / `get_visibility_gaps` `catalog_match`).
+2. If the Presscart MCP server is connected, check which cited editorial domains are directly bookable in Presscart's 1,700+ publisher catalog (`list_publications` / `get_visibility_gaps` `catalog_match`).
 3. For non-catalog editorial sites and directories, note the concrete fix (update outdated G2/pricing profile, pitch original data/SME commentary, or request the outlet).
 
 ## Step 5: Write `aeo/report.md` and Draft Concrete Fixes
